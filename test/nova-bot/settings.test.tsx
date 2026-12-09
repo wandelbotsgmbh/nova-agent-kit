@@ -16,9 +16,15 @@ const BAND = {
   },
 } as const
 
-// One store file shared by every session, as the engine keeps a plugin's own.
-function sharedStore(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, unknown>) {
-  on('store.get', (_, e) => ({ value: files[e.key] }))
+// One store file shared by every session, as the engine keeps a plugin's own. While
+// `gate.held` is set, a read takes its value at once and answers only on `gate.release()`.
+type Gate = { held?: Promise<void>; release?: () => void }
+function sharedStore(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, unknown>, gate: Gate = {}) {
+  on('store.get', async (_, e) => {
+    const value = files[e.key]
+    if (gate.held) await gate.held
+    return { value }
+  })
   on('store.set', (_, e) => {
     files[e.key] = JSON.parse(JSON.stringify(e.value))
     return { value: undefined }
@@ -89,4 +95,43 @@ test('a later session starts with the stored choice', async ($, on) => {
   await start($, on)
 
   expect(await isShown($)).toBe(false)
+})
+
+test('a sync that read the store before /nova-bot off does not bring the bot back', async ($, on) => {
+  const clock = mock.clock(on)
+  const files: Record<string, unknown> = { 'nova-bot.isHidden': false }
+  const gate: Gate = {}
+  sharedStore(on, files, gate)
+  await start($, on)
+
+  // The periodic sync reads "shown" and is held there...
+  gate.held = new Promise(resolve => (gate.release = resolve))
+  await clock.advance(2000)
+  // ...while the person hides the bot; then the sync's read answers.
+  await $.command.run({ command: 'nova-bot', args: 'off' })
+  gate.held = undefined
+  gate.release?.()
+  await clock.advance(0)
+
+  expect(files['nova-bot.isHidden']).toBe(true)
+  expect(await isShown($)).toBe(false)
+})
+
+test('a style chosen in another open session applies here too', async ($, on) => {
+  const clock = mock.clock(on)
+  const files: Record<string, unknown> = { 'nova-bot.style': 'hd' }
+  sharedStore(on, files)
+  await start($, on)
+  const drawn = async () => {
+    const ui = await $.ui.mount(BAND)
+    const image = await ui.find({ type: 'Image' })
+    await ui.unmount()
+    return image === undefined ? 'blocks' : 'hd'
+  }
+  expect(await drawn()).toBe('hd')
+
+  files['nova-bot.style'] = 'blocks'
+  await clock.advance(3000)
+
+  expect(await drawn()).toBe('blocks')
 })

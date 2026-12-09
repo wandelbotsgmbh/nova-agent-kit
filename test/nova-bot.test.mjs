@@ -10,12 +10,13 @@ import { test } from "node:test";
 
 import { pluginDir, root } from "./helpers.mjs";
 
-const probe = spawnSync("claude", ["--version"], { encoding: "utf8" });
-const claudeMissing = probe.error?.code === "ENOENT";
+// A claude without `plugin test` (an older install) skips as well as a missing one.
+const probe = spawnSync("claude", ["plugin", "test", "--help"], { encoding: "utf8", timeout: 30_000 });
+const claudeMissing = probe.error !== undefined || probe.status !== 0;
 
 test(
   "the NOVA bot passes its behaviour tests",
-  { skip: claudeMissing && "Claude Code CLI not on PATH - install it to run this check (CI does)" },
+  { skip: claudeMissing && "Claude Code CLI with `claude plugin test` not on PATH - install it to run this check (CI does)" },
   () => {
     const work = mkdtempSync(join(tmpdir(), "nova-bot-test-"));
     try {
@@ -23,7 +24,11 @@ test(
       cpSync(pluginDir, plugin, { recursive: true });
       cpSync(join(root, "test", "nova-bot"), join(plugin, "test"), { recursive: true });
       // From the temporary directory: claude refuses to run in an untrusted folder (CI's checkout).
-      const run = spawnSync("claude", ["plugin", "test", plugin], { cwd: work, encoding: "utf8" });
+      const run = spawnSync("claude", ["plugin", "test", plugin], {
+        cwd: work,
+        encoding: "utf8",
+        timeout: 120_000,
+      });
       assert.equal(run.status, 0, `claude plugin test failed:\n${run.stdout}${run.stderr}`);
     } finally {
       rmSync(work, { recursive: true, force: true });

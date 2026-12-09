@@ -22,16 +22,38 @@ const canDrawImages = atom({ plugin: 'nova', key: 'canDrawImages' } as const, tr
 const style = atom({ plugin: 'nova', key: 'style' } as const, 'auto' as BotStyle)
 const STYLES: readonly BotStyle[] = ['auto', 'hd', 'blocks']
 const HIDDEN_KEY = 'nova-bot.isHidden'
+const STYLE_KEY = 'nova-bot.style'
 
-// Another open session may have changed the choice: follow what is stored.
-async function syncHidden($: EngineInterface): Promise<void> {
-  const stored = (await $.store.get(HIDDEN_KEY)) === true
-  if ((await read($, isHidden)) !== stored) await update($, isHidden, () => stored)
+// The /nova-bot choices live in the store, shared by every session; the atoms mirror it.
+// `writes` counts this session's own /nova-bot writes: a sync that read the store before
+// one of them holds an older value and must not put it back.
+let writes = 0
+
+// Another open session may have changed the choices: follow what is stored.
+async function syncChoices($: EngineInterface): Promise<void> {
+  const seen = writes
+  const storedHidden = (await $.store.get(HIDDEN_KEY)) === true
+  const storedStyle = await $.store.get(STYLE_KEY)
+  // Checked again inside each update, where a write that landed meanwhile retries it.
+  await update($, isHidden, current => (writes === seen ? storedHidden : current))
+  if (STYLES.includes(storedStyle as BotStyle) && writes === seen && (await read($, style)) !== storedStyle) {
+    await applyStyle($, storedStyle as BotStyle)
+  }
+}
+
+async function applyStyle($: EngineInterface, next: BotStyle): Promise<void> {
+  await update($, style, () => next)
+  if (next === 'auto') {
+    // Ask the terminal again on the next drawing.
+    await update($, canDrawImages, () => true)
+    hasProbed = false
+  }
 }
 
 async function setHidden($: EngineInterface, hidden: boolean): Promise<string> {
-  await update($, isHidden, () => hidden)
+  writes++
   await $.store.set(HIDDEN_KEY, hidden)
+  await update($, isHidden, () => hidden)
   if (hidden) return 'The NOVA bot powers down, in this and later sessions. /nova-bot on brings it back.'
   await feel($, 'happy', 3000)
   return 'beep boop, the NOVA bot says hi. /nova-bot off hides it for good.'
@@ -130,15 +152,14 @@ export const register: Register = on => {
     })
 
     // The person's /nova-bot choices outlive the session.
-    await syncHidden($)
-    const storedStyle = await $.store.get('nova-bot.style')
-    if (STYLES.includes(storedStyle as BotStyle)) await update($, style, () => storedStyle as BotStyle)
+    await syncChoices($)
 
     lastActivity = await $.clock.now()
     $.clock.every(FRAME_MS, () => {
       void (async () => {
         const t = await update($, tick, n => n + 1)
-        if (t % SYNC_FRAMES === 0) await syncHidden($)
+        // A store that cannot be read right now (another session writing it) keeps what is shown.
+        if (t % SYNC_FRAMES === 0) await syncChoices($).catch(() => undefined)
         const now = await $.clock.now()
         if ((await read($, mood)) === 'idle' && now - lastActivity > SLEEP_AFTER_MS) {
           await update($, mood, () => 'sleeping' as Mood)
@@ -151,25 +172,20 @@ export const register: Register = on => {
 
   on('command.run', { command: 'nova-bot' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
-    if (arg === 'off' || arg === 'hide') return { text: await setHidden($, true) }
-    if (arg === 'on' || arg === 'show') return { text: await setHidden($, false) }
+    if (arg === 'off') return { text: await setHidden($, true) }
+    if (arg === 'on') return { text: await setHidden($, false) }
     if (arg) {
       const next = (arg === 'pixels' ? 'hd' : arg) as BotStyle
       if (!STYLES.includes(next)) return { text: 'Usage: /nova-bot [on | off | hd | blocks | auto]. Without an argument it hides or shows the robot.' }
-      await update($, style, () => next)
-      await $.store.set('nova-bot.style', next)
-      if (next === 'auto') {
-        // Ask the terminal again on the next drawing.
-        await update($, canDrawImages, () => true)
-        hasProbed = false
-      }
+      writes++
+      await $.store.set(STYLE_KEY, next)
+      await applyStyle($, next)
       await feel($, 'happy', 3000)
       const what = { hd: 'the detailed image', blocks: 'block characters', auto: 'the image where the terminal can draw it' }[next]
       return { text: `The NOVA bot now draws itself with ${what}, in this and later sessions.` }
     }
     // A bare /nova-bot toggles what is stored, which another session may have changed.
-    await syncHidden($)
-    return { text: await setHidden($, !(await read($, isHidden))) }
+    return { text: await setHidden($, (await $.store.get(HIDDEN_KEY)) !== true) }
   })
 
   on('turn.start', async ($, e, next) => {
