@@ -11,20 +11,25 @@
   `plugin/` and names the module in `hooks/hooks.json`; generated code files carry a comment
   line saying so. The hooks-module API is early access: check the bot after Claude Code
   updates. It is decoration only - keep everything the kit needs working out of it.
-  Its `/nova-bot` choices live in `$.store` (one JSON file per plugin under the user's
-  Claude Code configuration, shared by every session): the store is the source of truth,
-  and the session's `$.state` only mirrors it. Every open session rereads the stored
-  choices (hidden, style) about every 2 s, so hiding the bot in one session hides it in
-  all of them; they used to be read only at session start, and the bot seemed to come
-  back in the other open sessions. A command writes the store first, and a sync that read
-  the store before one of this session's own writes drops what it read. `/nova-bot off`
-  and `/nova-bot on` set the choice outright; a bare `/nova-bot` toggles what is stored,
-  not what this session last saw. In `auto` Claude Code decides whether the terminal
-  draws images; `TERM_PROGRAM` only rules out terminals known to draw none (Terminal.app,
-  VS Code), which get block characters at once. Elsewhere a session that fell back to
-  block characters (a background tab, a terminal that answered Claude Code's image query
-  late) asks again every 5 s with a transparent 1x1 image and switches to the image once
-  the terminal takes it.
+  Its `/nova-bot` on/off choice lives in `$.store` (one JSON file per plugin under the
+  user's Claude Code configuration, shared by every session): the store is the source of
+  truth, and the session's `$.state` only mirrors it. Every open session rereads the
+  stored choice about every 2 s, so hiding the bot in one session hides it in all of
+  them; it used to be read only at session start, and the bot seemed to come back in the
+  other open sessions. A command writes the store first, and a sync that read the store
+  before one of this session's own writes drops what it read. `/nova-bot off` and
+  `/nova-bot on` set the choice outright; a bare `/nova-bot` toggles what is stored, not
+  what this session last saw.
+  The robot is an image or nothing; the block-character robot and the `hd`/`blocks`/`auto`
+  choice are gone. Whether a session draws images is Claude Code's decision at session
+  start (the terminal answers its kitty graphics query and is kitty or Ghostty by name,
+  or `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` is set), and a module cannot read it. So the bot
+  asks: the band first holds a transparent 1x1 image, and the robot is drawn once a
+  `$.ui.blit` to it is taken; three refusals naming the alt text mean no robot in that
+  session. Keep terminal names out of the module: the same terminal (one built on
+  xterm.js, say) draws images in a session started with the variable and none in one
+  started without, which looked like a bug in the bot. `README.md` ("Where the NOVA bot
+  shows") is the user-facing form.
 - `scripts/build.mjs` is the only place that knows the adapter layouts (plugin manifest,
   hooks, `.mcp.json`, marketplace manifest).
 - Versions live in git tags only, cut by semantic-release (`.releaserc.json`,
@@ -60,7 +65,7 @@ the cost is remembering to run the build, which the failing check reminds you of
 | `test/skill.test.mjs` | frontmatter, `name` equals the skill directory, description length, line count, reference links resolve, references one level deep, agent-neutral wording, no unreleased commands |
 | `test/plugin.test.mjs` | manifest shapes, no pinned version, no reserved name prefixes, `userConfig` holds at most `host`, hook script behaviour, the NOVA bot module, no `bin/` |
 | `test/secrets.test.mjs` | no token-like strings, private keys or instance hostnames anywhere |
-| `test/nova-bot.test.mjs` | the NOVA bot's behaviour (`test/nova-bot/*.test.tsx`, run by `claude plugin test` on a copy of `plugin/`): `/nova-bot` on, off and toggle, the choices shared by open sessions; skipped with a message when `claude` is not installed (CI installs it) |
+| `test/nova-bot.test.mjs` | the NOVA bot's behaviour (`test/nova-bot/*.test.tsx`, run by `claude plugin test` on a copy of `plugin/`): `/nova-bot` on, off and toggle, the choice shared by open sessions, the robot shown only where images are drawn; skipped with a message when `claude` is not installed (CI installs it) |
 | `test/commands.test.mjs` | every `nova <subcommand>` mentioned in the skill answers `--help` with its own usage (not a parent group's); skipped with a message when `nova` is not installed (CI installs the latest release) |
 
 ## Content rules

@@ -1,6 +1,6 @@
 // Generated from nova-bot/hooks/sprite-hd.ts by scripts/build.mjs. Edit the source, then run `pnpm build`.
-// The detailed NOVA robot as real pixels, for an Image element: terminals with
-// kitty graphics draw it at any size; the others fall back to sprite.ts.
+// The NOVA robot as real pixels, for an Image element: Claude Code draws it where the
+// terminal session draws images (kitty graphics); elsewhere the bot is not shown.
 // Colours are NOVA design tokens (zero-gravity theme) unless noted.
 
 import type { Mood } from '../types'

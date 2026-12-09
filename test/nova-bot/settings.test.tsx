@@ -1,6 +1,10 @@
-// The NOVA bot's /nova-bot choice. test/nova-bot.test.mjs runs this with `claude plugin test`
+// The NOVA bot's behaviour. test/nova-bot.test.mjs runs this with `claude plugin test`
 // on a copy of plugin/; it lives here because everything under nova-bot/ ships.
 import { expect, mock, test } from 'claude-code/testing'
+
+type Engine = Parameters<Parameters<typeof test>[1]>[0]
+type On = Parameters<Parameters<typeof test>[1]>[1]
+type Clock = ReturnType<typeof mock.clock>
 
 const BAND = {
   plugin: 'nova',
@@ -19,7 +23,7 @@ const BAND = {
 // One store file shared by every session, as the engine keeps a plugin's own. While
 // `gate.held` is set, a read takes its value at once and answers only on `gate.release()`.
 type Gate = { held?: Promise<void>; release?: () => void }
-function sharedStore(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<string, unknown>, gate: Gate = {}) {
+function sharedStore(on: On, files: Record<string, unknown>, gate: Gate = {}) {
   on('store.get', async (_, e) => {
     const value = files[e.key]
     if (gate.held) await gate.held
@@ -31,34 +35,38 @@ function sharedStore(on: Parameters<Parameters<typeof test>[1]>[1], files: Recor
   })
 }
 
-// `answer` is the terminal's answer to each blit of the robot's image: `{}` draws it,
-// `{ deny }` naming the alt is a terminal that draws no images (yet).
-async function start(
-  $: Parameters<Parameters<typeof test>[1]>[0],
-  on: Parameters<Parameters<typeof test>[1]>[1],
-  answer: () => { deny?: string } = () => ({}),
-  env: Record<string, string> = { TERM_PROGRAM: 'Orca' },
-) {
-  mock.env(on, env)
+// What Claude Code answers a blit of the bot's test image with: `{}` where the terminal
+// session draws images, a refusal naming the alt text where it draws none.
+const DRAWS = () => ({})
+const ALT = () => ({ deny: 'the Image draws its alt here' })
+
+// Starts a session and lets the bot ask whether images are drawn (it asks on its first
+// drawing, and Claude Code answers `terminal()` each time).
+async function start($: Engine, on: On, clock: Clock, terminal: () => { deny?: string } = DRAWS) {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('ui.blit', () => ({ value: answer() }))
+  on('ui.blit', () => ({ value: terminal() }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await isShown($)
+  await clock.advance(600)
 }
 
-// The bot draws its quip beside the robot; hidden, the band holds none of it.
-async function isShown($: Parameters<Parameters<typeof test>[1]>[0]): Promise<boolean> {
+// The robot is an image with a quip beside it; hidden, or where no images are drawn,
+// the band holds neither.
+async function isShown($: Engine): Promise<boolean> {
   const ui = await $.ui.mount(BAND)
-  const shown = (await ui.find({ type: 'Text', text: /\S/ })) !== undefined
+  const robot = await ui.find({ type: 'Image', key: 'bot-hd' })
+  const quip = await ui.find({ type: 'Text', text: /\S/ })
   await ui.unmount()
-  return shown
+  expect(robot === undefined).toBe(quip === undefined)
+  return robot !== undefined
 }
 
 test('a bot hidden in another open session disappears here too', async ($, on) => {
   const clock = mock.clock(on)
   const files: Record<string, unknown> = {}
   sharedStore(on, files)
-  await start($, on)
+  await start($, on, clock)
   expect(await isShown($)).toBe(true)
 
   // Another session runs /nova-bot off: it writes the shared store, nothing else.
@@ -72,7 +80,7 @@ test('a bare /nova-bot toggles what is stored, not what this session last saw', 
   const clock = mock.clock(on)
   const files: Record<string, unknown> = {}
   sharedStore(on, files)
-  await start($, on)
+  await start($, on, clock)
 
   // Hidden elsewhere a moment ago; this session has not looked yet.
   files['nova-bot.isHidden'] = true
@@ -84,10 +92,10 @@ test('a bare /nova-bot toggles what is stored, not what this session last saw', 
 })
 
 test('/nova-bot off twice keeps the bot hidden, in this and later sessions', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   const files: Record<string, unknown> = {}
   sharedStore(on, files)
-  await start($, on)
+  await start($, on, clock)
 
   await $.command.run({ command: 'nova-bot', args: 'off' })
   await $.command.run({ command: 'nova-bot', args: 'off' })
@@ -97,9 +105,9 @@ test('/nova-bot off twice keeps the bot hidden, in this and later sessions', asy
 })
 
 test('a later session starts with the stored choice', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   sharedStore(on, { 'nova-bot.isHidden': true })
-  await start($, on)
+  await start($, on, clock)
 
   expect(await isShown($)).toBe(false)
 })
@@ -109,7 +117,7 @@ test('a sync that read the store before /nova-bot off does not bring the bot bac
   const files: Record<string, unknown> = { 'nova-bot.isHidden': false }
   const gate: Gate = {}
   sharedStore(on, files, gate)
-  await start($, on)
+  await start($, on, clock)
 
   // The periodic sync reads "shown" and is held there...
   gate.held = new Promise(resolve => (gate.release = resolve))
@@ -124,64 +132,61 @@ test('a sync that read the store before /nova-bot off does not bring the bot bac
   expect(await isShown($)).toBe(false)
 })
 
-test('a style chosen in another open session applies here too', async ($, on) => {
+test('the robot shows only once Claude Code has taken the test image', async ($, on) => {
   const clock = mock.clock(on)
-  const files: Record<string, unknown> = { 'nova-bot.style': 'hd' }
-  sharedStore(on, files)
-  await start($, on)
-  expect(await drawing($)).toBe('hd')
+  sharedStore(on, {})
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.blit', () => ({ value: {} }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  files['nova-bot.style'] = 'blocks'
-  await clock.advance(3000)
-
-  expect(await drawing($)).toBe('blocks')
-})
-
-async function drawing($: Parameters<Parameters<typeof test>[1]>[0]): Promise<'hd' | 'blocks'> {
+  // Not asked yet: an invisible test image, no robot.
   const ui = await $.ui.mount(BAND)
-  const image = await ui.find({ type: 'Image', key: 'bot-hd' })
+  expect(await ui.find({ type: 'Image', key: 'probe' })).toBeDefined()
   await ui.unmount()
-  return image === undefined ? 'blocks' : 'hd'
-}
+  expect(await isShown($)).toBe(false)
 
-const ALT = { deny: 'the Image draws its alt here' }
-
-test('a session whose terminal answers the image query late switches to the image by itself', async ($, on) => {
-  const clock = mock.clock(on)
-  sharedStore(on, {})
-  let canDraw = false
-  await start($, on, () => (canDraw ? {} : ALT))
-  // Drawing the image starts the probe; three refusals fall back to blocks.
-  expect(await drawing($)).toBe('hd')
-  await clock.advance(8000)
-  expect(await drawing($)).toBe('blocks')
-
-  // The tab comes to the front and the terminal answers: no prompt needed.
-  canDraw = true
-  await clock.advance(5000)
-  expect(await drawing($)).toBe('hd')
+  await clock.advance(600)
+  expect(await isShown($)).toBe(true)
 })
 
-test('a terminal that never draws images stays on blocks', async ($, on) => {
+test('a session where Claude Code answers late still gets the robot', async ($, on) => {
   const clock = mock.clock(on)
   sharedStore(on, {})
-  await start($, on, () => ALT)
-  expect(await drawing($)).toBe('hd')
-  await clock.advance(8000)
-  expect(await drawing($)).toBe('blocks')
+  let refusals = 2
+  await start($, on, clock, () => (refusals-- > 0 ? ALT() : DRAWS()))
+  expect(await isShown($)).toBe(false)
 
-  await clock.advance(30_000)
-  expect(await drawing($)).toBe('blocks')
+  await clock.advance(8000)
+  expect(await isShown($)).toBe(true)
 })
 
-test('a terminal known to draw no images gets blocks at once and is not asked', async ($, on) => {
+test('where Claude Code draws no images there is no robot, and /nova-bot on says why', async ($, on) => {
   const clock = mock.clock(on)
-  sharedStore(on, {})
-  let asked = 0
-  await start($, on, () => (asked++, {}), { TERM_PROGRAM: 'Apple_Terminal' })
+  const files: Record<string, unknown> = {}
+  sharedStore(on, files)
+  await start($, on, clock, ALT)
+  await clock.advance(8000)
 
-  expect(await drawing($)).toBe('blocks')
-  await clock.advance(30_000)
-  expect(await drawing($)).toBe('blocks')
-  expect(asked).toBe(0)
+  expect(await isShown($)).toBe(false)
+  const ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  await ui.unmount()
+
+  const reply = await $.command.run({ command: 'nova-bot', args: 'on' })
+  expect(reply.text).toMatch(/draws no images/)
+  // The choice itself is kept for sessions that do draw images.
+  expect(files['nova-bot.isHidden']).toBe(false)
+  expect(await isShown($)).toBe(false)
+})
+
+test('the style arguments are gone', async ($, on) => {
+  const clock = mock.clock(on)
+  const files: Record<string, unknown> = {}
+  sharedStore(on, files)
+  await start($, on, clock)
+
+  const reply = await $.command.run({ command: 'nova-bot', args: 'blocks' })
+  expect(reply.text).toMatch(/Usage: \/nova-bot \[on \| off\]/)
+  expect(await isShown($)).toBe(true)
 })
