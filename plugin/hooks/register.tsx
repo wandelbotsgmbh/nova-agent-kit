@@ -47,6 +47,7 @@ async function applyStyle($: EngineInterface, next: BotStyle): Promise<void> {
     // Ask the terminal again on the next drawing.
     await update($, canDrawImages, () => true)
     hasProbed = false
+    probeDelays = PROBE_DELAYS_MS
   }
 }
 
@@ -63,15 +64,22 @@ async function setHidden($: EngineInterface, hidden: boolean): Promise<string> {
 const IMAGE_COLUMNS = 8
 const IMAGE_ROWS = 4
 let hasProbed = false
+let hasRechecked = false
 
 // Once per load, while the style is `auto`: a blit the terminal refuses because it
 // draws the alt text instead of the picture means no images here, and we fall back
 // to block characters. The terminal may not have answered Claude Code's image
 // query yet when the first try runs, so only three refusals in a row count.
 const PROBE_DELAYS_MS = [500, 2000, 5000]
+// A session that starts in a background tab can get no answer in that time and would
+// stay on blocks although its terminal draws images. So a fallback is checked again
+// once, at the first prompt after it: the person is in that tab then, and the
+// terminal has long answered, so one try decides.
+const RECHECK_DELAYS_MS = [500]
+let probeDelays = PROBE_DELAYS_MS
 
 function probeImages($: EngineInterface, requestId: string, attempt = 0): void {
-  $.clock.after(PROBE_DELAYS_MS[attempt] ?? 0, () => {
+  $.clock.after(probeDelays[attempt] ?? 0, () => {
     void (async () => {
       if ((await read($, style)) !== 'auto') return
       const result = await $.ui.blit({
@@ -82,7 +90,7 @@ function probeImages($: EngineInterface, requestId: string, attempt = 0): void {
         rows: IMAGE_ROWS,
       })
       if (!result.deny || !/alt/i.test(result.deny)) return
-      if (attempt + 1 < PROBE_DELAYS_MS.length) probeImages($, requestId, attempt + 1)
+      if (attempt + 1 < probeDelays.length) probeImages($, requestId, attempt + 1)
       else await update($, canDrawImages, () => false)
     })()
   })
@@ -189,6 +197,12 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
+    if (!hasRechecked && (await read($, style)) === 'auto' && !(await read($, canDrawImages))) {
+      hasRechecked = true
+      probeDelays = RECHECK_DELAYS_MS
+      hasProbed = false
+      await update($, canDrawImages, () => true)
+    }
     await feel($, 'thinking')
     return next(e)
   })

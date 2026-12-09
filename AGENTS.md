@@ -19,7 +19,9 @@
   back in the other open sessions. A command writes the store first, and a sync that read
   the store before one of this session's own writes drops what it read. `/nova-bot off`
   and `/nova-bot on` set the choice outright; a bare `/nova-bot` toggles what is stored,
-  not what this session last saw.
+  not what this session last saw. In `auto` a session that fell back to block characters
+  checks the terminal once more at its first prompt: one that started in a background
+  tab may not have answered the image probe in time.
 - `scripts/build.mjs` is the only place that knows the adapter layouts (plugin manifest,
   hooks, `.mcp.json`, marketplace manifest).
 - Versions live in git tags only, cut by semantic-release (`.releaserc.json`,
