@@ -83,6 +83,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nova" --help > /dev/null
           echo "installed nova ${version}"
+      # test/nova-bot.test.mjs runs the NOVA bot's tests with `claude plugin test`
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@latest
       - run: pnpm test
       - name: Dependency audit
         run: pnpm audit --audit-level high

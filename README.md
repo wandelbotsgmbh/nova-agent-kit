@@ -73,8 +73,8 @@ The plugin adds:
 - the NOVA bot: a small pixel-art robot above the prompt that reacts to what the agent is
   doing. It thinks, puts on a hard hat while `nova` commands run, cheers when a turn is done
   and falls asleep when nothing happens. It is just for fun and changes nothing about how the
-  agent works. `/nova-bot` hides it and shows it again; the choice is remembered across
-  sessions. Terminals that can show images (for example Ghostty, kitty or WezTerm) draw it in
+  agent works. `/nova-bot off` hides it and `/nova-bot on` brings it back (a bare
+  `/nova-bot` toggles); the choice is remembered across sessions. Terminals that can show images (for example Ghostty, kitty or WezTerm) draw it in
   real pixels; other terminals use block characters. `/nova-bot hd` or `/nova-bot blocks`
   forces one of the two, `/nova-bot auto` goes back to asking the terminal; that choice is
   remembered too. It is built on Claude Code's

@@ -11,6 +11,13 @@
   `plugin/` and names the module in `hooks/hooks.json`; generated code files carry a comment
   line saying so. The hooks-module API is early access: check the bot after Claude Code
   updates. It is decoration only - keep everything the kit needs working out of it.
+  Its `/nova-bot` choices live in `$.store` (one JSON file per plugin under the user's
+  Claude Code configuration, shared by every session): the store is the source of truth,
+  and the session's `$.state` only mirrors it. Every open session rereads the stored
+  choice about every 2 s, so hiding the bot in one session hides it in all of them; it
+  used to be read only at session start, and the bot seemed to come back in the other
+  open sessions. `/nova-bot off` and `/nova-bot on` set the choice outright; a bare
+  `/nova-bot` toggles what is stored, not what this session last saw.
 - `scripts/build.mjs` is the only place that knows the adapter layouts (plugin manifest,
   hooks, `.mcp.json`, marketplace manifest).
 - Versions live in git tags only, cut by semantic-release (`.releaserc.json`,
@@ -46,6 +53,7 @@ the cost is remembering to run the build, which the failing check reminds you of
 | `test/skill.test.mjs` | frontmatter, `name` equals the skill directory, description length, line count, reference links resolve, references one level deep, agent-neutral wording, no unreleased commands |
 | `test/plugin.test.mjs` | manifest shapes, no pinned version, no reserved name prefixes, `userConfig` holds at most `host`, hook script behaviour, the NOVA bot module, no `bin/` |
 | `test/secrets.test.mjs` | no token-like strings, private keys or instance hostnames anywhere |
+| `test/nova-bot.test.mjs` | the NOVA bot's behaviour (`test/nova-bot/*.test.tsx`, run by `claude plugin test` on a copy of `plugin/`): `/nova-bot` on, off and toggle, the choice shared by open sessions; skipped with a message when `claude` is not installed (CI installs it) |
 | `test/commands.test.mjs` | every `nova <subcommand>` mentioned in the skill answers `--help` with its own usage (not a parent group's); skipped with a message when `nova` is not installed (CI installs the latest release) |
 
 ## Content rules
