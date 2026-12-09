@@ -22,7 +22,8 @@ test(
       const plugin = join(work, "nova");
       cpSync(pluginDir, plugin, { recursive: true });
       cpSync(join(root, "test", "nova-bot"), join(plugin, "test"), { recursive: true });
-      const run = spawnSync("claude", ["plugin", "test", plugin], { encoding: "utf8" });
+      // From the temporary directory: claude refuses to run in an untrusted folder (CI's checkout).
+      const run = spawnSync("claude", ["plugin", "test", plugin], { cwd: work, encoding: "utf8" });
       assert.equal(run.status, 0, `claude plugin test failed:\n${run.stdout}${run.stderr}`);
     } finally {
       rmSync(work, { recursive: true, force: true });
