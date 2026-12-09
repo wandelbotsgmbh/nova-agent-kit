@@ -43,10 +43,9 @@ async function syncChoices($: EngineInterface): Promise<void> {
 async function applyStyle($: EngineInterface, next: BotStyle): Promise<void> {
   await update($, style, () => next)
   if (next === 'auto') {
-    // Ask the terminal again on the next drawing.
-    await update($, canDrawImages, () => true)
+    // Ask the terminal again on the next drawing, where it may draw images.
+    await update($, canDrawImages, () => mayDrawImages)
     hasProbed = false
-    probeDelays = PROBE_DELAYS_MS
   }
 }
 
@@ -63,22 +62,42 @@ async function setHidden($: EngineInterface, hidden: boolean): Promise<string> {
 const IMAGE_COLUMNS = 8
 const IMAGE_ROWS = 4
 let hasProbed = false
-let hasRechecked = false
+
+// Whether the terminal draws images is Claude Code's call, from its own query to the
+// terminal; the environment only says where it is worth asking. Terminals known to draw
+// none get block characters at once; everywhere else (Orca, Ghostty, kitty, WezTerm,
+// iTerm2, tmux, unknown ones) the bot asks Claude Code by drawing the image.
+let mayDrawImages = true
+
+async function readTerminal($: EngineInterface): Promise<void> {
+  const program = await $.env.get('TERM_PROGRAM')
+  mayDrawImages = program !== 'Apple_Terminal' && program !== 'vscode'
+}
 
 // Once per load, while the style is `auto`: a blit the terminal refuses because it
-// draws the alt text instead of the picture means no images here, and we fall back
-// to block characters. The terminal may not have answered Claude Code's image
-// query yet when the first try runs, so only three refusals in a row count.
+// draws the alt text instead of the picture means no images here (yet), and we fall
+// back to block characters. Only three refusals in a row count.
 const PROBE_DELAYS_MS = [500, 2000, 5000]
-// A session that starts in a background tab can get no answer in that time and would
-// stay on blocks although its terminal draws images. So a fallback is checked again
-// once, at the first prompt after it: the person is in that tab then, and the
-// terminal has long answered, so one try decides.
-const RECHECK_DELAYS_MS = [500]
-let probeDelays = PROBE_DELAYS_MS
+
+// A session that starts in a background tab, or whose terminal answers Claude Code's
+// image query late, falls back although the terminal draws images. So while it shows
+// blocks, a transparent 1x1 image sits beside them and is asked again every few
+// seconds; once the terminal takes it, the bot switches to the image.
+const RECHECK_FRAMES = 20 // about every 5 s
+const PIXEL = { rgba: 'AAAAAA==', width: 1, height: 1 }
+let bandRequestId: string | undefined
+
+async function recheckImages($: EngineInterface): Promise<void> {
+  if (!mayDrawImages || !bandRequestId) return
+  if ((await read($, style)) !== 'auto' || (await read($, canDrawImages))) return
+  const result = await $.ui.blit({ requestId: bandRequestId, key: 'probe', source: PIXEL, columns: 1, rows: 1 })
+  if (result.deny) return
+  hasProbed = false
+  await update($, canDrawImages, () => true)
+}
 
 function probeImages($: EngineInterface, requestId: string, attempt = 0): void {
-  $.clock.after(probeDelays[attempt] ?? 0, () => {
+  $.clock.after(PROBE_DELAYS_MS[attempt] ?? 0, () => {
     void (async () => {
       if ((await read($, style)) !== 'auto') return
       const result = await $.ui.blit({
@@ -89,7 +108,7 @@ function probeImages($: EngineInterface, requestId: string, attempt = 0): void {
         rows: IMAGE_ROWS,
       })
       if (!result.deny || !/alt/i.test(result.deny)) return
-      if (attempt + 1 < probeDelays.length) probeImages($, requestId, attempt + 1)
+      if (attempt + 1 < PROBE_DELAYS_MS.length) probeImages($, requestId, attempt + 1)
       else await update($, canDrawImages, () => false)
     })()
   })
@@ -158,6 +177,8 @@ export const register: Register = on => {
       description: 'Show or hide the NOVA robot above the prompt (on, off, or toggle); hd, blocks or auto picks its drawing',
     })
 
+    await readTerminal($)
+    if (!mayDrawImages) await update($, canDrawImages, () => false)
     // The person's /nova-bot choices outlive the session.
     await syncChoices($)
 
@@ -167,6 +188,7 @@ export const register: Register = on => {
         const t = await update($, tick, n => n + 1)
         // A store that cannot be read right now (another session writing it) keeps what is shown.
         if (t % SYNC_FRAMES === 0) await syncChoices($).catch(() => undefined)
+        if (t % RECHECK_FRAMES === 0) await recheckImages($).catch(() => undefined)
         const now = await $.clock.now()
         if ((await read($, mood)) === 'idle' && now - lastActivity > SLEEP_AFTER_MS) {
           await update($, mood, () => 'sleeping' as Mood)
@@ -196,12 +218,6 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (!hasRechecked && (await read($, style)) === 'auto' && !(await read($, canDrawImages))) {
-      hasRechecked = true
-      probeDelays = RECHECK_DELAYS_MS
-      hasProbed = false
-      await update($, canDrawImages, () => true)
-    }
     await feel($, 'thinking')
     return next(e)
   })
@@ -230,6 +246,7 @@ export const register: Register = on => {
     const m = await read($, mood)
     const t = await read($, tick)
     const { Box, Text, Raster, Image } = $.ui.resolve({ ...e, surface: 'terminal' as const })
+    bandRequestId = e.requestId
     const chosen = await read($, style)
     const isImage = chosen === 'hd' || (chosen === 'auto' && (await read($, canDrawImages)))
     if (chosen === 'auto' && isImage && !hasProbed) {
@@ -247,6 +264,9 @@ export const register: Register = on => {
         ) : (
           <Raster key="bot" columns={WIDTH} rows={ROWS} cells={cells(frame(m, t))} />
         )}
+        {!isImage && chosen === 'auto' && mayDrawImages ? (
+          <Image key="probe" source={PIXEL} columns={1} rows={1} alt=" " />
+        ) : null}
       </Box>
     )
   })

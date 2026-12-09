@@ -37,11 +37,12 @@ async function start(
   $: Parameters<Parameters<typeof test>[1]>[0],
   on: Parameters<Parameters<typeof test>[1]>[1],
   answer: () => { deny?: string } = () => ({}),
+  env: Record<string, string> = { TERM_PROGRAM: 'Orca' },
 ) {
+  mock.env(on, env)
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('ui.blit', () => ({ value: answer() }))
-  on('turn.start', (_, e) => ({ turnId: e.turnId }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
@@ -138,47 +139,49 @@ test('a style chosen in another open session applies here too', async ($, on) =>
 
 async function drawing($: Parameters<Parameters<typeof test>[1]>[0]): Promise<'hd' | 'blocks'> {
   const ui = await $.ui.mount(BAND)
-  const image = await ui.find({ type: 'Image' })
+  const image = await ui.find({ type: 'Image', key: 'bot-hd' })
   await ui.unmount()
   return image === undefined ? 'blocks' : 'hd'
 }
 
-async function turn($: Parameters<Parameters<typeof test>[1]>[0], turnId: string) {
-  await $.turn.start({ text: 'hi', turnId })
-}
+const ALT = { deny: 'the Image draws its alt here' }
 
-test('a session whose terminal answered the image probe late gets the image at its first prompt', async ($, on) => {
+test('a session whose terminal answers the image query late switches to the image by itself', async ($, on) => {
   const clock = mock.clock(on)
   sharedStore(on, {})
   let canDraw = false
-  await start($, on, () => (canDraw ? {} : { deny: 'the Image draws its alt here' }))
+  await start($, on, () => (canDraw ? {} : ALT))
+  // Drawing the image starts the probe; three refusals fall back to blocks.
   expect(await drawing($)).toBe('hd')
   await clock.advance(8000)
   expect(await drawing($)).toBe('blocks')
 
-  // The tab comes to the front; the terminal draws images now.
+  // The tab comes to the front and the terminal answers: no prompt needed.
   canDraw = true
-  await turn($, 't1')
-  expect(await drawing($)).toBe('hd')
-  await clock.advance(1000)
+  await clock.advance(5000)
   expect(await drawing($)).toBe('hd')
 })
 
-test('a terminal without images goes back to blocks after the one check at the first prompt', async ($, on) => {
+test('a terminal that never draws images stays on blocks', async ($, on) => {
   const clock = mock.clock(on)
   sharedStore(on, {})
-  await start($, on, () => ({ deny: 'the Image draws its alt here' }))
-  // Drawing the image starts the probe.
+  await start($, on, () => ALT)
   expect(await drawing($)).toBe('hd')
   await clock.advance(8000)
   expect(await drawing($)).toBe('blocks')
 
-  await turn($, 't1')
-  expect(await drawing($)).toBe('hd')
-  await clock.advance(1000)
+  await clock.advance(30_000)
   expect(await drawing($)).toBe('blocks')
+})
 
-  // Only once: later prompts leave it on blocks.
-  await turn($, 't2')
+test('a terminal known to draw no images gets blocks at once and is not asked', async ($, on) => {
+  const clock = mock.clock(on)
+  sharedStore(on, {})
+  let asked = 0
+  await start($, on, () => (asked++, {}), { TERM_PROGRAM: 'Apple_Terminal' })
+
   expect(await drawing($)).toBe('blocks')
+  await clock.advance(30_000)
+  expect(await drawing($)).toBe('blocks')
+  expect(asked).toBe(0)
 })

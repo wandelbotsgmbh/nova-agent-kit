@@ -19,9 +19,12 @@
   back in the other open sessions. A command writes the store first, and a sync that read
   the store before one of this session's own writes drops what it read. `/nova-bot off`
   and `/nova-bot on` set the choice outright; a bare `/nova-bot` toggles what is stored,
-  not what this session last saw. In `auto` a session that fell back to block characters
-  checks the terminal once more at its first prompt: one that started in a background
-  tab may not have answered the image probe in time.
+  not what this session last saw. In `auto` Claude Code decides whether the terminal
+  draws images; `TERM_PROGRAM` only rules out terminals known to draw none (Terminal.app,
+  VS Code), which get block characters at once. Elsewhere a session that fell back to
+  block characters (a background tab, a terminal that answered Claude Code's image query
+  late) asks again every 5 s with a transparent 1x1 image and switches to the image once
+  the terminal takes it.
 - `scripts/build.mjs` is the only place that knows the adapter layouts (plugin manifest,
   hooks, `.mcp.json`, marketplace manifest).
 - Versions live in git tags only, cut by semantic-release (`.releaserc.json`,
