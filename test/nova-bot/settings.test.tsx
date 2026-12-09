@@ -190,3 +190,19 @@ test('the style arguments are gone', async ($, on) => {
   expect(reply.text).toMatch(/Usage: \/nova-bot \[on \| off\]/)
   expect(await isShown($)).toBe(true)
 })
+
+test('a session started again asks anew whether images are drawn', async ($, on) => {
+  const clock = mock.clock(on)
+  sharedStore(on, {})
+  let terminal = DRAWS
+  await start($, on, clock, () => terminal())
+  expect(await isShown($)).toBe(true)
+
+  // Resumed in a terminal session that draws none: the earlier answer must not stand.
+  terminal = ALT
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await isShown($)).toBe(false)
+  await isShown($)
+  await clock.advance(8000)
+  expect(await isShown($)).toBe(false)
+})

@@ -54,7 +54,8 @@ const IMAGE_ROWS = 4
 // terminal, the terminal's name, CLAUDE_CODE_FORCE_TERMINAL_IMAGES), and a module cannot
 // read that. It can ask: the band first holds a transparent 1x1 image, and a blit to it
 // that Claude Code takes means images are drawn. A blit refused because the image draws
-// its alt text means none are; Claude Code may not have heard from the terminal yet when
+// its alt text (or with a `fix`, as tmux holding images back) means none are; Claude Code
+// may not have heard from the terminal yet when
 // the first try runs, so only three such refusals in a row settle it.
 const PROBE_DELAYS_MS = [500, 2000, 5000]
 const PIXEL = { rgba: 'AAAAAA==', width: 1, height: 1 }
@@ -68,7 +69,7 @@ function probeImages($: EngineInterface, requestId: string, attempt = 0): void {
       if (!result.deny) {
         isProbing = false
         await update($, images, () => 'yes' as ImageSupport)
-      } else if (!/alt/i.test(result.deny)) {
+      } else if (!result.fix && !/alt/i.test(result.deny)) {
         // Not on screen right now (hidden, a survey in the band): the next drawing asks again.
         isProbing = false
       } else if (attempt + 1 < PROBE_DELAYS_MS.length) {
@@ -148,6 +149,8 @@ export const register: Register = on => {
 
     // The person's /nova-bot choice outlives the session.
     await syncHidden($)
+    // Whether images are drawn does not: a session resumed in another terminal asks again.
+    await update($, images, () => 'unknown' as ImageSupport)
 
     lastActivity = await $.clock.now()
     $.clock.every(FRAME_MS, () => {
