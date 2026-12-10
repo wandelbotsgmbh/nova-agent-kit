@@ -73,12 +73,46 @@ The plugin adds:
 - the NOVA bot: a small pixel-art robot above the prompt that reacts to what the agent is
   doing. It thinks, puts on a hard hat while `nova` commands run, cheers when a turn is done
   and falls asleep when nothing happens. It is just for fun and changes nothing about how the
-  agent works. `/nova-bot` hides it and shows it again; the choice is remembered across
-  sessions. Terminals that can show images (for example Ghostty, kitty or WezTerm) draw it in
-  real pixels; other terminals use block characters. `/nova-bot hd` or `/nova-bot blocks`
-  forces one of the two, `/nova-bot auto` goes back to asking the terminal; that choice is
-  remembered too. It is built on Claude Code's
-  hooks-module API, which is in early access and may change between Claude Code releases.
+  agent works. `/nova-bot off` hides it and `/nova-bot on` brings it back (a bare
+  `/nova-bot` toggles); the choice is remembered across sessions and applies to every open
+  session within a few seconds. It is built on Claude Code's hooks-module API, which is in
+  early access and may change between Claude Code releases.
+
+#### Where the NOVA bot shows
+
+The robot is an image, drawn with the kitty graphics protocol. It shows only in terminal
+sessions where Claude Code draws images; everywhere else there is no robot (there is no
+text-only version), and `/nova-bot on` says so.
+
+Claude Code decides this once, when a session starts:
+
+| Terminal | Robot |
+| --- | --- |
+| kitty 0.28 or later, Ghostty | shown |
+| iTerm2 3.5 or later | shown under Claude Code's fullscreen rendering |
+| inside tmux | shown when tmux has `allow-passthrough` and `focus-events` on |
+| other terminals that implement kitty graphics (for example ones built on xterm.js, such as Orca) | not shown unless you set `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` |
+| terminals without kitty graphics (for example macOS Terminal) | not shown |
+
+Claude Code asks the terminal whether it draws kitty graphics, and then only trusts
+terminals it knows by name. A terminal that answers yes under another name gets no images.
+To turn them on there, set the variable where Claude Code starts, for example in your
+shell profile:
+
+```sh
+export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1
+```
+
+Set it only for a terminal that really draws kitty graphics, including Unicode
+placeholders; elsewhere stray characters can appear where the robot would be. Some
+terminals set it themselves for the sessions they start (Orca does for its agent
+sessions), which is why the robot can show in one tab and not in a session you started by
+hand in the next. The variable is not part of Claude Code's documented settings (seen in
+Claude Code 2.1.332) and may change.
+
+To see what Claude Code decided for a session, start it with `claude --debug` and look for
+the `Terminal capabilities:` line in `~/.claude/debug/latest`: it reads `kittyGraphics=yes`
+or `kittyGraphics=no`, with the reason.
 
 ### Agents that read `.agents/skills/`
 
