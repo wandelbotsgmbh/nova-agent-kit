@@ -84,6 +84,12 @@ Never run `nova simulation token` on its own, echo it, or write it to a file.
 Everything below goes through `nova simulation session api`; there are no dedicated
 commands for it.
 
+These recipes are for sessions on the Wandelbots streaming broker, the ones `nova simulation`
+starts and lists. The `stream` API (with `/run`) belongs to that hosted setup. A self-hosted
+Isaac Sim or Kit app may have only the Isaac Sim extension API, another version of it, or
+neither, and the CLI does not reach it. Do not assume these endpoints exist there: ask the
+user how their setup is reached, and read its OpenAPI spec first if it has one.
+
 ### Load a scene and play
 
 ```sh
